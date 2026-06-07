@@ -41,6 +41,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         super().log_message(fmt, *args)
 
 
-with socketserver.TCPServer(("", PORT), Handler) as httpd:
+class ThreadingHTTPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+with ThreadingHTTPServer(("", PORT), Handler) as httpd:
     print(f"Serving on http://localhost:{PORT}")
     httpd.serve_forever()
