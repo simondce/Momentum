@@ -1,0 +1,31 @@
+// Firestore security rules for Momentum (no-login "space key" model).
+//
+// Paste these into Firebase Console → Firestore Database → Rules → Publish.
+//
+// HOW IT WORKS / SECURITY NOTE
+// ----------------------------
+// Because Momentum has no login, these rules allow anyone to read/write a
+// "space" IF they know its exact id (your private "space key"). The key is a
+// long, random, unguessable string that only lives on your devices. This is
+// "security by obscurity": fine for a personal to-do list, NOT for sensitive
+// data. Anyone you give the space key to gets full access to that space.
+//
+// To harden later, switch to Firebase Auth (Google sign-in) and replace the
+// rule with: allow read, write: if request.auth != null && request.auth.uid == spaceId;
+
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Each "space" is an isolated bucket of tasks, addressed by its secret key.
+    match /spaces/{spaceId}/tasks/{taskId} {
+      // Require a non-trivial space key so an empty/short id can't be brute-forced.
+      allow read, write: if spaceId.size() >= 12;
+    }
+
+    // Deny everything else.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

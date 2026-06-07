@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0f1115" />
+  <title>Momentum — your gentle task manager</title>
+  <meta name="description" content="A calm, AI-assisted task manager built for people who procrastinate." />
+
+  <!-- PWA / iOS home-screen -->
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="assets/icon.svg" />
+  <link rel="apple-touch-icon" href="assets/icon.svg" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Momentum" />
+
+  <link rel="stylesheet" href="css/styles.css" />
+
+  <!-- SortableJS: drag & drop with great touch support (iPhone) -->
+  <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.6/Sortable.min.js" defer></script>
+</head>
+<body>
+  <!-- Confetti canvas for completion celebrations -->
+  <canvas id="confetti" aria-hidden="true"></canvas>
+
+  <div id="app" class="app">
+    <!-- ───────────── Header ───────────── -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark">◆</span>
+        <h1>Momentum</h1>
+      </div>
+      <div class="topbar-actions">
+        <div class="streak" id="streak" title="Days in a row you completed something">
+          <span class="streak-flame">🔥</span>
+          <span id="streak-count">0</span>
+        </div>
+        <button class="icon-btn" id="btn-theme" title="Toggle light / dark" aria-label="Toggle theme">◐</button>
+        <button class="icon-btn" id="btn-settings" title="Settings" aria-label="Settings">⚙</button>
+      </div>
+    </header>
+
+    <!-- ───────────── Greeting + progress ───────────── -->
+    <section class="hero">
+      <p class="greeting" id="greeting">Hello.</p>
+      <div class="progress-row">
+        <div class="progress-ring" id="progress-ring">
+          <svg viewBox="0 0 44 44" aria-hidden="true">
+            <circle class="ring-bg" cx="22" cy="22" r="19"></circle>
+            <circle class="ring-fg" id="ring-fg" cx="22" cy="22" r="19"></circle>
+          </svg>
+          <span class="ring-label" id="ring-label">0/0</span>
+        </div>
+        <p class="progress-text" id="progress-text">Add your first task below — even a tiny one counts.</p>
+      </div>
+    </section>
+
+    <!-- ───────────── Quick capture ───────────── -->
+    <section class="capture">
+      <form id="capture-form" autocomplete="off">
+        <input
+          id="capture-input"
+          class="capture-input"
+          type="text"
+          placeholder="Brain-dump a task… (e.g. “Email landlord” or “Plan Q3 report”)"
+          aria-label="Add a task"
+          enterkeyhint="done"
+        />
+        <button type="submit" class="capture-btn" aria-label="Add task">＋</button>
+      </form>
+      <p class="capture-hint" id="capture-hint">Tip: capture it now, organise it later. The list does the remembering, so you don't have to.</p>
+    </section>
+
+    <!-- ───────────── Focus card: "Your one thing" ───────────── -->
+    <section class="focus-card hidden" id="focus-card">
+      <div class="focus-label">YOUR ONE THING</div>
+      <div class="focus-title" id="focus-title"></div>
+      <div class="focus-meta" id="focus-meta"></div>
+      <div class="focus-actions">
+        <button class="btn primary" id="btn-focus-start">▶ Start focus</button>
+        <button class="btn ghost" id="btn-focus-done">✓ Done</button>
+        <button class="btn ghost" id="btn-focus-step" title="Ask AI for the tiniest first step">✦ Smallest step</button>
+      </div>
+    </section>
+
+    <!-- ───────────── View tabs + AI sort ───────────── -->
+    <nav class="tabs">
+      <button class="tab active" data-view="today">Today</button>
+      <button class="tab" data-view="all">All</button>
+      <button class="tab" data-view="done">Done</button>
+      <button class="tab ai-sort" id="btn-ai-sort" title="Let AI order your tasks intelligently">✦ Smart sort</button>
+    </nav>
+
+    <!-- ───────────── Task list ───────────── -->
+    <main class="list-wrap">
+      <ul id="task-list" class="task-list"></ul>
+      <div id="empty-state" class="empty-state hidden">
+        <div class="empty-emoji">🌱</div>
+        <p id="empty-text">Nothing here yet.</p>
+      </div>
+    </main>
+
+    <footer class="footnote">
+      <span id="sync-status">● Local only</span>
+      <span class="dot">·</span>
+      <span id="ai-status">AI off</span>
+    </footer>
+  </div>
+
+  <!-- ───────────── Focus timer modal ───────────── -->
+  <div class="modal-overlay hidden" id="timer-overlay">
+    <div class="timer">
+      <div class="timer-task" id="timer-task">Focus</div>
+      <div class="timer-clock" id="timer-clock">25:00</div>
+      <div class="timer-sub" id="timer-sub">One small block. Just begin — you can stop any time.</div>
+      <div class="timer-controls">
+        <button class="btn primary" id="timer-toggle">Pause</button>
+        <button class="btn ghost" id="timer-done">✓ Done</button>
+        <button class="btn ghost" id="timer-close">Close</button>
+      </div>
+      <div class="timer-presets">
+        <button data-min="5">5m</button>
+        <button data-min="15">15m</button>
+        <button data-min="25" class="active">25m</button>
+        <button data-min="50">50m</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ───────────── Task detail / breakdown modal ───────────── -->
+  <div class="modal-overlay hidden" id="detail-overlay">
+    <div class="sheet">
+      <div class="sheet-header">
+        <input id="detail-title" class="detail-title" type="text" aria-label="Task title" />
+        <button class="icon-btn" id="detail-close" aria-label="Close">✕</button>
+      </div>
+
+      <textarea id="detail-notes" class="detail-notes" placeholder="Notes, context, the 'why'…" rows="2"></textarea>
+
+      <div class="detail-fields">
+        <label class="field">
+          <span>Deadline</span>
+          <input id="detail-deadline" type="date" />
+        </label>
+        <label class="field">
+          <span>Estimate</span>
+          <select id="detail-estimate">
+            <option value="">—</option>
+            <option value="2">2 min</option>
+            <option value="10">10 min</option>
+            <option value="30">30 min</option>
+            <option value="60">1 hour</option>
+            <option value="120">2 hours</option>
+            <option value="240">Half day</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Energy</span>
+          <select id="detail-energy">
+            <option value="">—</option>
+            <option value="low">Low (easy)</option>
+            <option value="high">High (demanding)</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="breakdown">
+        <div class="breakdown-head">
+          <span>Subtasks</span>
+          <button class="btn small ai" id="btn-breakdown" title="Split this into small, doable steps">✦ Break it down</button>
+        </div>
+        <ul id="subtask-list" class="subtask-list"></ul>
+        <form id="subtask-form" class="subtask-add">
+          <input id="subtask-input" type="text" placeholder="Add a sub-step…" aria-label="Add subtask" />
+          <button type="submit" aria-label="Add subtask">＋</button>
+        </form>
+      </div>
+
+      <div class="sheet-footer">
+        <button class="btn danger ghost" id="detail-delete">Delete task</button>
+        <button class="btn primary" id="detail-save">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ───────────── Settings modal ───────────── -->
+  <div class="modal-overlay hidden" id="settings-overlay">
+    <div class="sheet">
+      <div class="sheet-header">
+        <h2>Settings</h2>
+        <button class="icon-btn" id="settings-close" aria-label="Close">✕</button>
+      </div>
+
+      <div class="settings-section">
+        <h3>✦ AI features</h3>
+        <p class="muted">
+          Paste an <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">Anthropic API key</a>.
+          It's stored only in this browser and sent only to Anthropic. Personal use costs roughly pennies a month.
+          <strong>Note:</strong> a Claude.ai subscription can't be used here — this needs an API key (pay-as-you-go).
+        </p>
+        <label class="field wide">
+          <span>API key</span>
+          <input id="set-apikey" type="password" placeholder="sk-ant-…" />
+        </label>
+        <label class="field wide">
+          <span>Model</span>
+          <select id="set-model">
+            <option value="claude-opus-4-8">Claude Opus 4.8 — smartest (default)</option>
+            <option value="claude-haiku-4-5">Claude Haiku 4.5 — cheapest &amp; fastest</option>
+            <option value="claude-sonnet-4-6">Claude Sonnet 4.6 — balanced</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="settings-section">
+        <h3>☁ Sync across devices (optional)</h3>
+        <p class="muted">
+          Paste your Firebase web config and a private “space key” to sync your laptop and iPhone.
+          Use the <em>same</em> space key on every device. Leave blank to stay local-only.
+          See the README for the 3-minute Firebase setup.
+        </p>
+        <label class="field wide">
+          <span>Firebase config (JSON)</span>
+          <textarea id="set-firebase" rows="5" placeholder='{ "apiKey": "…", "projectId": "…", … }'></textarea>
+        </label>
+        <label class="field wide">
+          <span>Space key (your private secret)</span>
+          <div class="spacekey-row">
+            <input id="set-spacekey" type="text" placeholder="e.g. simon-7f3a9c2e1b" />
+            <button class="btn small ghost" id="btn-genkey" type="button">Generate</button>
+          </div>
+        </label>
+      </div>
+
+      <div class="sheet-footer">
+        <span class="muted small" id="settings-msg"></span>
+        <button class="btn primary" id="settings-save">Save settings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

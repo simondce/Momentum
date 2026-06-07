@@ -1,0 +1,817 @@
+/* ============================================================
+   app.js — UI + behaviour
+   ============================================================ */
+
+import * as store from "./store.js";
+import * as ai from "./ai.js";
+
+/* ---------- tiny DOM helpers ---------- */
+const $ = (sel) => document.querySelector(sel);
+const el = (id) => document.getElementById(id);
+
+/* ---------- app state ---------- */
+let view = "today"; // today | all | done
+let detailId = null; // task open in detail sheet
+let sortable = null;
+
+/* ============================================================
+   INIT
+   ============================================================ */
+async function start() {
+  applyTheme(store.getSettings().theme || systemTheme());
+  setGreeting();
+  bindStaticEvents();
+
+  store.subscribe(render);
+  const status = await store.init();
+  reflectStatus(status);
+  registerServiceWorker();
+}
+
+function reflectStatus(status) {
+  const sync = el("sync-status");
+  if (store.getMode() === "synced") {
+    sync.textContent = "● Synced";
+    sync.classList.add("on");
+  } else {
+    sync.textContent = "● Local only";
+    sync.classList.remove("on");
+  }
+  const aiStat = el("ai-status");
+  if (ai.aiConfigured()) {
+    aiStat.textContent = "✦ AI on";
+    aiStat.classList.add("on");
+  } else {
+    aiStat.textContent = "AI off";
+    aiStat.classList.remove("on");
+  }
+  if (status && status.error) toast(status.error);
+}
+
+/* ============================================================
+   RENDER
+   ============================================================ */
+function openTasks() {
+  return store
+    .getTasks()
+    .filter((t) => t.status !== "done")
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+}
+
+function render() {
+  const all = store.getTasks();
+  const open = openTasks();
+  const done = all
+    .filter((t) => t.status === "done")
+    .sort((a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0));
+
+  let listTasks;
+  if (view === "today") listTasks = open;
+  else if (view === "done") listTasks = done;
+  else listTasks = [...open, ...done];
+
+  const list = el("task-list");
+  list.innerHTML = "";
+  listTasks.forEach((t) => list.appendChild(renderTask(t)));
+
+  // empty state
+  const empty = el("empty-state");
+  if (listTasks.length === 0) {
+    empty.classList.remove("hidden");
+    el("empty-text").textContent =
+      view === "done"
+        ? "No completed tasks yet — your wins will gather here."
+        : view === "today"
+        ? "All clear. Capture something, or enjoy the calm. 🌿"
+        : "Nothing here yet.";
+  } else {
+    empty.classList.add("hidden");
+  }
+
+  renderFocus(open);
+  renderProgress(open, done);
+  renderStreak();
+  initSortable();
+}
+
+function renderTask(t) {
+  const li = document.createElement("li");
+  li.className = "task" + (t.status === "done" ? " done" : "");
+  li.dataset.id = t.id;
+
+  const due = deadlineInfo(t.deadline);
+  if (due && due.cls === "over" && t.status !== "done") li.classList.add("is-overdue");
+
+  // drag handle (only meaningful for open tasks in manual order)
+  const handle = document.createElement("div");
+  handle.className = "drag-handle";
+  handle.textContent = "⋮⋮";
+  handle.title = "Drag to reorder";
+
+  // checkbox
+  const cb = document.createElement("button");
+  cb.className = "checkbox" + (t.status === "done" ? " checked" : "");
+  cb.innerHTML = t.status === "done" ? "✓" : "";
+  cb.setAttribute("aria-label", t.status === "done" ? "Mark not done" : "Mark done");
+  cb.addEventListener("click", (e) => {
+    e.stopPropagation();
+    toggleDone(t.id, li);
+  });
+
+  // body
+  const body = document.createElement("div");
+  body.className = "task-body";
+  const title = document.createElement("div");
+  title.className = "task-title";
+  title.textContent = t.title;
+  body.appendChild(title);
+
+  const tags = document.createElement("div");
+  tags.className = "task-tags";
+  const subOpen = (t.subtasks || []).filter((s) => !s.done).length;
+  const subTotal = (t.subtasks || []).length;
+  if (subTotal) tags.appendChild(chip(`✓ ${subTotal - subOpen}/${subTotal}`, "sub"));
+  if (t.estimateMinutes) {
+    if (t.estimateMinutes <= 2) tags.appendChild(chip("⚡ 2-min — just do it", "two-min"));
+    else tags.appendChild(chip(fmtEstimate(t.estimateMinutes), "est"));
+  }
+  if (due && t.status !== "done") tags.appendChild(chip(due.label, "due " + due.cls));
+  if (tags.children.length) body.appendChild(tags);
+
+  const more = document.createElement("button");
+  more.className = "task-more";
+  more.innerHTML = "›";
+  more.setAttribute("aria-label", "Open task");
+  more.addEventListener("click", (e) => {
+    e.stopPropagation();
+    openDetail(t.id);
+  });
+
+  body.addEventListener("click", () => openDetail(t.id));
+
+  if (t.status !== "done") li.appendChild(handle);
+  li.appendChild(cb);
+  li.appendChild(body);
+  li.appendChild(more);
+  return li;
+}
+
+function chip(text, cls = "") {
+  const s = document.createElement("span");
+  s.className = "chip " + cls;
+  s.textContent = text;
+  return s;
+}
+
+function renderFocus(open) {
+  const card = el("focus-card");
+  if (view === "done" || open.length === 0) {
+    card.classList.add("hidden");
+    return;
+  }
+  const t = open[0];
+  card.classList.remove("hidden");
+  card.dataset.id = t.id;
+  el("focus-title").textContent = t.title;
+  const bits = [];
+  const due = deadlineInfo(t.deadline);
+  if (due) bits.push(due.label);
+  if (t.estimateMinutes) bits.push(fmtEstimate(t.estimateMinutes));
+  el("focus-meta").textContent = bits.length ? bits.join(" · ") : "Pick this up first — small start, big momentum.";
+}
+
+function renderProgress(open, done) {
+  const doneToday = done.filter((t) => isToday(t.completedAt)).length;
+  const total = doneToday + open.length;
+  const ring = el("ring-fg");
+  const C = 2 * Math.PI * 19;
+  const pct = total ? doneToday / total : 0;
+  ring.style.strokeDasharray = C.toFixed(1);
+  ring.style.strokeDashoffset = (C * (1 - pct)).toFixed(1);
+  el("ring-label").textContent = `${doneToday}/${total}`;
+
+  const txt = el("progress-text");
+  if (total === 0) txt.textContent = "Add your first task below — even a tiny one counts.";
+  else if (open.length === 0) txt.textContent = "Everything done. That's a real win — rest well. 🎉";
+  else if (doneToday === 0) txt.textContent = `${open.length} open. Just finishing one thing changes the whole day.`;
+  else txt.textContent = `${doneToday} done today, ${open.length} to go. You're moving. Keep the streak alive.`;
+}
+
+/* ============================================================
+   DRAG & DROP
+   ============================================================ */
+function initSortable() {
+  if (view !== "today" && view !== "all") return;
+  if (typeof window.Sortable === "undefined") {
+    window.addEventListener("load", initSortable, { once: true });
+    return;
+  }
+  if (sortable) {
+    try { sortable.destroy(); } catch {}
+  }
+  sortable = window.Sortable.create(el("task-list"), {
+    handle: ".drag-handle",
+    animation: 160,
+    ghostClass: "sortable-ghost",
+    chosenClass: "sortable-chosen",
+    onEnd: persistOrder,
+  });
+}
+
+function persistOrder() {
+  const ids = [...el("task-list").children].map((li) => li.dataset.id);
+  const updates = [];
+  ids.forEach((id, i) => {
+    const t = store.getTask(id);
+    if (t && t.status !== "done" && t.order !== i) {
+      t.order = i;
+      updates.push(t);
+    }
+  });
+  if (updates.length) store.bulkUpsert(updates);
+}
+
+/* ============================================================
+   TASK ACTIONS
+   ============================================================ */
+function addTask(title) {
+  title = title.trim();
+  if (!title) return;
+  const orders = openTasks().map((t) => t.order ?? 0);
+  const maxOrder = orders.length ? Math.max(...orders) : -1;
+  store.upsert({
+    title,
+    notes: "",
+    status: "todo",
+    order: maxOrder + 1,
+    estimateMinutes: null,
+    deadline: null,
+    energy: null,
+    subtasks: [],
+    createdAt: Date.now(),
+  });
+}
+
+function toggleDone(id, liEl) {
+  const t = store.getTask(id);
+  if (!t) return;
+  if (t.status === "done") {
+    t.status = "todo";
+    t.completedAt = null;
+    store.upsert(t);
+    return;
+  }
+  // completing — animate then commit
+  t.status = "done";
+  t.completedAt = Date.now();
+  bumpStreak();
+  if (liEl) {
+    liEl.classList.add("completing");
+    celebrate();
+    toast(encouragement());
+    setTimeout(() => store.upsert(t), 260);
+  } else {
+    store.upsert(t);
+    celebrate();
+    toast(encouragement());
+  }
+}
+
+/* ============================================================
+   DETAIL SHEET
+   ============================================================ */
+function openDetail(id) {
+  const t = store.getTask(id);
+  if (!t) return;
+  detailId = id;
+  el("detail-title").value = t.title;
+  el("detail-notes").value = t.notes || "";
+  el("detail-deadline").value = t.deadline || "";
+  el("detail-estimate").value = t.estimateMinutes || "";
+  el("detail-energy").value = t.energy || "";
+  renderSubtasks(t);
+  showModal("detail-overlay");
+}
+
+function renderSubtasks(t) {
+  const ul = el("subtask-list");
+  ul.innerHTML = "";
+  (t.subtasks || []).forEach((s, idx) => {
+    const li = document.createElement("li");
+    li.className = "subtask" + (s.done ? " done" : "");
+    const cb = document.createElement("button");
+    cb.className = "checkbox" + (s.done ? " checked" : "");
+    cb.innerHTML = s.done ? "✓" : "";
+    cb.addEventListener("click", () => {
+      const task = store.getTask(detailId);
+      task.subtasks[idx].done = !task.subtasks[idx].done;
+      store.upsert(task);
+      renderSubtasks(task);
+    });
+    const span = document.createElement("span");
+    span.textContent = s.title;
+    const rm = document.createElement("button");
+    rm.className = "rm";
+    rm.textContent = "✕";
+    rm.addEventListener("click", () => {
+      const task = store.getTask(detailId);
+      task.subtasks.splice(idx, 1);
+      store.upsert(task);
+      renderSubtasks(task);
+    });
+    li.appendChild(cb);
+    li.appendChild(span);
+    li.appendChild(rm);
+    ul.appendChild(li);
+  });
+}
+
+function saveDetail() {
+  const t = store.getTask(detailId);
+  if (!t) return;
+  t.title = el("detail-title").value.trim() || t.title;
+  t.notes = el("detail-notes").value.trim();
+  t.deadline = el("detail-deadline").value || null;
+  t.estimateMinutes = el("detail-estimate").value ? Number(el("detail-estimate").value) : null;
+  t.energy = el("detail-energy").value || null;
+  store.upsert(t);
+  hideModal("detail-overlay");
+  toast("Saved");
+}
+
+/* ============================================================
+   AI ACTIONS
+   ============================================================ */
+async function runBreakdown() {
+  if (!requireAI()) return;
+  const t = store.getTask(detailId);
+  if (!t) return;
+  const btn = el("btn-breakdown");
+  btn.classList.add("loading");
+  try {
+    const subs = await ai.breakdownTask(t);
+    t.subtasks = (t.subtasks || []).concat(
+      subs.map((s) => ({ id: store.makeId(), title: s.title, done: false, estimateMinutes: s.estimateMinutes }))
+    );
+    // adopt the total estimate if none set
+    if (!t.estimateMinutes) {
+      const sum = subs.reduce((a, s) => a + (s.estimateMinutes || 0), 0);
+      if (sum) t.estimateMinutes = sum;
+    }
+    store.upsert(t);
+    renderSubtasks(t);
+    el("detail-estimate").value = t.estimateMinutes || "";
+    toast(`Split into ${subs.length} small steps ✦`);
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    btn.classList.remove("loading");
+  }
+}
+
+async function runSmartSort() {
+  if (!requireAI()) return;
+  const open = openTasks();
+  if (open.length < 2) {
+    toast("Add a couple more tasks to sort.");
+    return;
+  }
+  const btn = el("btn-ai-sort");
+  btn.classList.add("loading");
+  try {
+    const order = await ai.smartSort(open);
+    const updates = [];
+    order.forEach((o, i) => {
+      const t = store.getTask(o.id);
+      if (t) {
+        t.order = i;
+        updates.push(t);
+      }
+    });
+    if (updates.length) store.bulkUpsert(updates);
+    view = "today";
+    syncTabs();
+    toast("Re-ordered by what'll move you forward ✦");
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    btn.classList.remove("loading");
+  }
+}
+
+async function runSmallestStep(id) {
+  if (!requireAI()) return;
+  const t = store.getTask(id);
+  if (!t) return;
+  const btn = el("btn-focus-step");
+  btn.classList.add("loading");
+  try {
+    const step = await ai.smallestStep(t);
+    if (step) {
+      el("focus-meta").textContent = "✦ First move: " + step;
+      toast("Tiny first step ready ✦");
+    }
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    btn.classList.remove("loading");
+  }
+}
+
+function requireAI() {
+  if (!ai.aiConfigured()) {
+    toast("Add an Anthropic API key in Settings to use AI ✦");
+    openSettings();
+    return false;
+  }
+  return true;
+}
+
+/* ============================================================
+   FOCUS TIMER (Pomodoro)
+   ============================================================ */
+const timer = { total: 25 * 60, left: 25 * 60, running: false, intId: null, taskId: null };
+
+function openTimer(taskId) {
+  timer.taskId = taskId || (openTasks()[0] && openTasks()[0].id) || null;
+  const t = timer.taskId ? store.getTask(timer.taskId) : null;
+  el("timer-task").textContent = t ? t.title : "Focus session";
+  setTimer(timer.total);
+  startTimer();
+  showModal("timer-overlay");
+}
+
+function setTimer(secs) {
+  timer.total = secs;
+  timer.left = secs;
+  paintTimer();
+}
+function paintTimer() {
+  const m = Math.floor(timer.left / 60);
+  const s = timer.left % 60;
+  el("timer-clock").textContent = `${m}:${String(s).padStart(2, "0")}`;
+}
+function startTimer() {
+  timer.running = true;
+  el("timer-toggle").textContent = "Pause";
+  clearInterval(timer.intId);
+  timer.intId = setInterval(tick, 1000);
+}
+function pauseTimer() {
+  timer.running = false;
+  el("timer-toggle").textContent = "Resume";
+  clearInterval(timer.intId);
+}
+function tick() {
+  timer.left--;
+  paintTimer();
+  if (timer.left <= 0) {
+    clearInterval(timer.intId);
+    timer.running = false;
+    celebrate();
+    toast("Block complete — proud of you. Take a breath. 🌿");
+    el("timer-sub").textContent = "Done! Mark it complete, or start another block.";
+    try { navigator.vibrate && navigator.vibrate([90, 50, 90]); } catch {}
+  }
+}
+function closeTimer() {
+  clearInterval(timer.intId);
+  timer.running = false;
+  hideModal("timer-overlay");
+}
+
+/* ============================================================
+   SETTINGS
+   ============================================================ */
+function openSettings() {
+  const s = store.getSettings();
+  el("set-apikey").value = s.apiKey || "";
+  el("set-model").value = s.model || "claude-opus-4-8";
+  el("set-firebase").value = s.firebaseConfig || "";
+  el("set-spacekey").value = s.spaceKey || "";
+  el("settings-msg").textContent = "";
+  showModal("settings-overlay");
+}
+
+async function saveSettingsForm() {
+  const prev = store.getSettings();
+  const fb = el("set-firebase").value.trim();
+  const space = el("set-spacekey").value.trim();
+
+  if (fb) {
+    try {
+      JSON.parse(fb);
+    } catch {
+      el("settings-msg").textContent = "Firebase config isn't valid JSON.";
+      return;
+    }
+  }
+
+  store.saveSettings({
+    apiKey: el("set-apikey").value.trim(),
+    model: el("set-model").value,
+    firebaseConfig: fb,
+    spaceKey: space,
+  });
+
+  // If sync settings changed, re-init the store.
+  const syncChanged = fb !== (prev.firebaseConfig || "") || space !== (prev.spaceKey || "");
+  if (syncChanged) {
+    const status = await store.init();
+    reflectStatus(status);
+  } else {
+    reflectStatus({ mode: store.getMode() });
+  }
+  hideModal("settings-overlay");
+  toast("Settings saved");
+}
+
+/* ============================================================
+   STREAK
+   ============================================================ */
+function bumpStreak() {
+  const s = store.getSettings();
+  const today = dayKey(Date.now());
+  if (s.lastDoneDay === today) return; // already counted a completion today
+  let streak = s.streak || 0;
+  if (s.lastDoneDay === dayKey(Date.now() - 86400000)) streak += 1;
+  else streak = 1;
+  store.saveSettings({ streak, lastDoneDay: today });
+}
+
+function renderStreak() {
+  const s = store.getSettings();
+  const node = el("streak");
+  const count = el("streak-count");
+  const today = dayKey(Date.now());
+  const yest = dayKey(Date.now() - 86400000);
+  let streak = s.streak || 0;
+  if (s.lastDoneDay !== today && s.lastDoneDay !== yest) streak = 0; // streak lapsed
+  count.textContent = streak;
+  node.classList.toggle("cold", streak === 0);
+}
+
+/* ============================================================
+   CONFETTI
+   ============================================================ */
+function celebrate() {
+  if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const canvas = el("confetti");
+  const ctx = canvas.getContext("2d");
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = innerWidth * dpr;
+  canvas.height = innerHeight * dpr;
+  ctx.scale(dpr, dpr);
+
+  const colors = ["#6d8bff", "#9b6dff", "#43c59e", "#ffb454", "#ff6b6b"];
+  const N = 90;
+  const parts = Array.from({ length: N }, () => ({
+    x: innerWidth / 2 + (Math.random() - 0.5) * 120,
+    y: innerHeight / 3,
+    vx: (Math.random() - 0.5) * 9,
+    vy: Math.random() * -11 - 4,
+    g: 0.32 + Math.random() * 0.15,
+    s: 4 + Math.random() * 5,
+    c: colors[(Math.random() * colors.length) | 0],
+    rot: Math.random() * Math.PI,
+    vr: (Math.random() - 0.5) * 0.3,
+    life: 0,
+  }));
+
+  let raf;
+  function frame() {
+    ctx.clearRect(0, 0, innerWidth, innerHeight);
+    let alive = false;
+    for (const p of parts) {
+      p.vy += p.g;
+      p.x += p.vx;
+      p.y += p.vy;
+      p.rot += p.vr;
+      p.life++;
+      if (p.y < innerHeight + 30) alive = true;
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rot);
+      ctx.globalAlpha = Math.max(0, 1 - p.life / 110);
+      ctx.fillStyle = p.c;
+      ctx.fillRect(-p.s / 2, -p.s / 2, p.s, p.s * 0.6);
+      ctx.restore();
+    }
+    if (alive) raf = requestAnimationFrame(frame);
+    else ctx.clearRect(0, 0, innerWidth, innerHeight);
+  }
+  cancelAnimationFrame(raf);
+  frame();
+}
+
+const CHEERS = [
+  "Done. That's momentum. ✨",
+  "One less thing. Nice.",
+  "Progress over perfection. 💪",
+  "You did the hard part: starting.",
+  "That counts. Keep going.",
+  "Future-you says thanks. 🙌",
+  "Small win, real win.",
+];
+function encouragement() {
+  return CHEERS[(Math.random() * CHEERS.length) | 0];
+}
+
+/* ============================================================
+   MODALS / TOAST / THEME / MISC
+   ============================================================ */
+function showModal(id) {
+  el(id).classList.remove("hidden");
+  document.body.style.overflow = "hidden";
+}
+function hideModal(id) {
+  el(id).classList.add("hidden");
+  document.body.style.overflow = "";
+}
+
+let toastTimer = null;
+function toast(msg) {
+  const t = el("toast");
+  t.textContent = msg;
+  t.classList.remove("hidden");
+  requestAnimationFrame(() => t.classList.add("show"));
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    t.classList.remove("show");
+    setTimeout(() => t.classList.add("hidden"), 280);
+  }, 2600);
+}
+
+function systemTheme() {
+  return window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+}
+function applyTheme(theme) {
+  document.documentElement.setAttribute("data-theme", theme);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", theme === "light" ? "#f6f7fb" : "#0f1115");
+}
+function toggleTheme() {
+  const cur = document.documentElement.getAttribute("data-theme") || "dark";
+  const next = cur === "dark" ? "light" : "dark";
+  applyTheme(next);
+  store.saveSettings({ theme: next });
+}
+
+function setGreeting() {
+  const h = new Date().getHours();
+  const part = h < 5 ? "Late night" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+  el("greeting").innerHTML = `${part}. <span class="accent">Let's make one move.</span>`;
+}
+
+function syncTabs() {
+  document.querySelectorAll(".tab[data-view]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.view === view);
+  });
+  render();
+}
+
+/* ---------- date helpers ---------- */
+function dayKey(ts) {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+function isToday(ts) {
+  return ts && dayKey(ts) === dayKey(Date.now());
+}
+function deadlineInfo(iso) {
+  if (!iso) return null;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const d = new Date(iso + "T00:00:00");
+  const days = Math.round((d - today) / 86400000);
+  if (days < 0) return { label: `${Math.abs(days)}d overdue · reschedule?`, cls: "over" };
+  if (days === 0) return { label: "Due today", cls: "soon" };
+  if (days === 1) return { label: "Due tomorrow", cls: "soon" };
+  if (days <= 3) return { label: `Due in ${days}d`, cls: "soon" };
+  return { label: "Due " + d.toLocaleDateString(undefined, { month: "short", day: "numeric" }), cls: "" };
+}
+function fmtEstimate(min) {
+  if (min < 60) return `${min} min`;
+  const h = min / 60;
+  return Number.isInteger(h) ? `${h}h` : `${h.toFixed(1)}h`;
+}
+
+/* ============================================================
+   EVENT BINDINGS
+   ============================================================ */
+function bindStaticEvents() {
+  // capture
+  el("capture-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const input = el("capture-input");
+    addTask(input.value);
+    input.value = "";
+    input.focus();
+  });
+
+  // tabs
+  document.querySelectorAll(".tab[data-view]").forEach((b) => {
+    b.addEventListener("click", () => {
+      view = b.dataset.view;
+      syncTabs();
+    });
+  });
+  el("btn-ai-sort").addEventListener("click", runSmartSort);
+
+  // top bar
+  el("btn-theme").addEventListener("click", toggleTheme);
+  el("btn-settings").addEventListener("click", openSettings);
+
+  // focus card
+  el("btn-focus-start").addEventListener("click", () => {
+    const id = el("focus-card").dataset.id;
+    openTimer(id);
+  });
+  el("btn-focus-done").addEventListener("click", () => {
+    const id = el("focus-card").dataset.id;
+    if (id) toggleDone(id, null);
+  });
+  el("btn-focus-step").addEventListener("click", () => {
+    const id = el("focus-card").dataset.id;
+    if (id) runSmallestStep(id);
+  });
+
+  // detail sheet
+  el("detail-close").addEventListener("click", () => hideModal("detail-overlay"));
+  el("detail-save").addEventListener("click", saveDetail);
+  el("detail-delete").addEventListener("click", () => {
+    if (detailId && confirm("Delete this task?")) {
+      store.remove(detailId);
+      hideModal("detail-overlay");
+      toast("Deleted");
+    }
+  });
+  el("btn-breakdown").addEventListener("click", runBreakdown);
+  el("subtask-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const inp = el("subtask-input");
+    const v = inp.value.trim();
+    if (!v) return;
+    const t = store.getTask(detailId);
+    t.subtasks = t.subtasks || [];
+    t.subtasks.push({ id: store.makeId(), title: v, done: false });
+    store.upsert(t);
+    renderSubtasks(t);
+    inp.value = "";
+    inp.focus();
+  });
+
+  // settings
+  el("settings-close").addEventListener("click", () => hideModal("settings-overlay"));
+  el("settings-save").addEventListener("click", saveSettingsForm);
+  el("btn-genkey").addEventListener("click", () => {
+    el("set-spacekey").value = "space-" + Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6);
+  });
+
+  // timer
+  el("timer-toggle").addEventListener("click", () => (timer.running ? pauseTimer() : startTimer()));
+  el("timer-close").addEventListener("click", closeTimer);
+  el("timer-done").addEventListener("click", () => {
+    if (timer.taskId) toggleDone(timer.taskId, null);
+    closeTimer();
+  });
+  document.querySelectorAll(".timer-presets button").forEach((b) => {
+    b.addEventListener("click", () => {
+      document.querySelectorAll(".timer-presets button").forEach((x) => x.classList.remove("active"));
+      b.classList.add("active");
+      setTimer(Number(b.dataset.min) * 60);
+      startTimer();
+    });
+  });
+
+  // tap backdrop to close
+  document.querySelectorAll(".modal-overlay").forEach((ov) => {
+    ov.addEventListener("click", (e) => {
+      if (e.target === ov) hideModal(ov.id);
+    });
+  });
+
+  // Esc closes any modal
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") document.querySelectorAll(".modal-overlay:not(.hidden)").forEach((m) => hideModal(m.id));
+  });
+}
+
+/* ---------- service worker ---------- */
+function registerServiceWorker() {
+  if (!("serviceWorker" in navigator)) return;
+  const isLocal = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+  if (isLocal) {
+    // Don't cache during local development — it hides edits. Clean up any
+    // previously-registered worker so dev reloads always hit the server.
+    navigator.serviceWorker.getRegistrations().then((rs) => rs.forEach((r) => r.unregister())).catch(() => {});
+    if (window.caches) caches.keys().then((ks) => ks.forEach((k) => caches.delete(k))).catch(() => {});
+    return;
+  }
+  if (location.protocol.startsWith("http")) {
+    navigator.serviceWorker.register("./service-worker.js").catch(() => {});
+  }
+}
+
+/* ---------- go ---------- */
+start();
