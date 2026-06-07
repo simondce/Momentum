@@ -47,12 +47,13 @@ rotating, supportive message ("Just finishing one thing changes the whole day").
 A flame counter tracks consecutive days you completed *something*. It grows when you keep
 showing up and quietly resets if a day lapses — momentum you can see.
 
-### 🗂️ Today / All / Done views
-Three simple tabs:
+### 🗂️ Today / All / Done / Routines views
+Simple tabs to switch context:
 
 - **Today** — your open tasks in priority order.
 - **All** — open tasks followed by completed ones.
 - **Done** — your wins, newest first.
+- **Routines** — your recurring chores, kept separate (see below).
 
 ### ✋ Drag-and-drop reordering
 Reorder open tasks by dragging the handle. Built on SortableJS with smooth, touch-friendly
@@ -88,6 +89,34 @@ stop any time."
 <p align="center">
   <img src="assets/screenshots/focus-timer.png" alt="Focus timer" width="300" />
 </p>
+
+### 🔁 Routines (recurring chores)
+A dedicated **Routines** tab handles repeating chores — laundry, vacuuming, checking the
+mailbox, bike servicing — **completely separate from your one-off tasks** so your main list
+never gets cluttered. The key idea: a routine **only shows up when it's due**, then quietly
+reschedules itself the moment you tick it off.
+
+- **Set any cadence** — Daily, Weekly, Monthly, or **Custom** (every *N* days / weeks / months).
+- **Surfaces only when needed** — due and overdue routines sit at the top; ones that aren't
+  due yet are dimmed and show their next date, so you see the day's chores at a glance.
+- **Reschedules on completion** — ticking a routine doesn't send it to Done; it jumps to its
+  next occurrence and dims until then. You still get the confetti, the encouragement, and the streak.
+- **Two reset modes, per routine:**
+  - **On schedule** — keeps a fixed cadence (e.g. *every Sunday*), even if you do it late.
+  - **After I finish** — counts the next occurrence from when you actually completed it
+    (great for things like laundry or bike servicing).
+
+Create one with **＋ New routine** on the Routines tab, or flip the **Repeat** switch on any
+task in its detail sheet.
+
+<p align="center">
+  <img src="assets/screenshots/routines-dark.png" alt="Routines tab" width="300" />
+  <img src="assets/screenshots/routine-detail.png" alt="Configuring a routine" width="300" />
+</p>
+
+> **Tip:** Momentum is a tool for things you *put off*, not pure habits. Track chores you
+> genuinely forget or avoid (laundry, vacuuming, mailbox, servicing). Skip the automatic stuff
+> you'll never forget — eating, tea, coffee — so the app stays calm and every tick feels earned.
 
 ### ✦ AI assistance (bring your own Anthropic key)
 Powered by the Claude API, sent **directly from your browser** to Anthropic — your key never

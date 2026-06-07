@@ -89,8 +89,15 @@
       <button class="tab active" data-view="today">Today</button>
       <button class="tab" data-view="all">All</button>
       <button class="tab" data-view="done">Done</button>
+      <button class="tab" data-view="routines">Routines</button>
       <button class="tab ai-sort" id="btn-ai-sort" title="Let AI order your tasks intelligently">✦ Smart sort</button>
     </nav>
+
+    <!-- ───────────── Routines bar (only on Routines tab) ───────────── -->
+    <div class="routines-bar hidden" id="routines-bar">
+      <p class="routines-hint">Repeating chores live here, separate from your tasks — they only nudge you when they're due.</p>
+      <button class="btn ai small" id="btn-new-routine">＋ New routine</button>
+    </div>
 
     <!-- ───────────── Task list ───────────── -->
     <main class="list-wrap">
@@ -140,7 +147,7 @@
 
       <div class="detail-fields">
         <label class="field">
-          <span>Deadline</span>
+          <span id="detail-deadline-label">Deadline</span>
           <input id="detail-deadline" type="date" />
         </label>
         <label class="field">
@@ -161,6 +168,37 @@
             <option value="">—</option>
             <option value="low">Low (easy)</option>
             <option value="high">High (demanding)</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="repeat-row">
+        <label class="field">
+          <span>Repeat</span>
+          <select id="detail-repeat">
+            <option value="off">Doesn't repeat</option>
+            <option value="day">Daily</option>
+            <option value="week">Weekly</option>
+            <option value="month">Monthly</option>
+            <option value="custom">Custom…</option>
+          </select>
+        </label>
+        <label class="field hidden" id="detail-repeat-custom">
+          <span>Every</span>
+          <div class="repeat-custom">
+            <input id="detail-repeat-interval" type="number" min="1" max="365" value="1" aria-label="Repeat interval" />
+            <select id="detail-repeat-unit" aria-label="Repeat unit">
+              <option value="day">days</option>
+              <option value="week">weeks</option>
+              <option value="month">months</option>
+            </select>
+          </div>
+        </label>
+        <label class="field hidden" id="detail-reset-wrap">
+          <span title="When the next occurrence is scheduled after you tick it off">Next time</span>
+          <select id="detail-reset">
+            <option value="schedule">On schedule</option>
+            <option value="completion">After I finish</option>
           </select>
         </label>
       </div>

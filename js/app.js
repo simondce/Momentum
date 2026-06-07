@@ -51,35 +51,56 @@ function reflectStatus(status) {
 /* ============================================================
    RENDER
    ============================================================ */
+function isRoutine(t) {
+  return Boolean(t && t.recurrence);
+}
+
 function openTasks() {
   return store
     .getTasks()
-    .filter((t) => t.status !== "done")
+    .filter((t) => t.status !== "done" && !isRoutine(t))
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
 }
 
+function routines() {
+  return store
+    .getTasks()
+    .filter(isRoutine)
+    .sort((a, b) => (a.nextDue || "9999-12-31").localeCompare(b.nextDue || "9999-12-31"));
+}
+
 function render() {
-  const all = store.getTasks();
   const open = openTasks();
-  const done = all
-    .filter((t) => t.status === "done")
+  const done = store
+    .getTasks()
+    .filter((t) => t.status === "done" && !isRoutine(t))
     .sort((a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0));
 
-  let listTasks;
-  if (view === "today") listTasks = open;
-  else if (view === "done") listTasks = done;
-  else listTasks = [...open, ...done];
-
   const list = el("task-list");
+  const empty = el("empty-state");
   list.innerHTML = "";
-  listTasks.forEach((t) => list.appendChild(renderTask(t)));
+
+  // Routines bar shows only on the Routines tab.
+  el("routines-bar").classList.toggle("hidden", view !== "routines");
+
+  let listTasks;
+  if (view === "routines") {
+    listTasks = routines();
+    listTasks.forEach((t) => list.appendChild(renderRoutine(t)));
+  } else {
+    if (view === "today") listTasks = open;
+    else if (view === "done") listTasks = done;
+    else listTasks = [...open, ...done];
+    listTasks.forEach((t) => list.appendChild(renderTask(t)));
+  }
 
   // empty state
-  const empty = el("empty-state");
   if (listTasks.length === 0) {
     empty.classList.remove("hidden");
     el("empty-text").textContent =
-      view === "done"
+      view === "routines"
+        ? "No routines yet. Add repeating chores like laundry or vacuuming — they'll surface only when they're due. 🔁"
+        : view === "done"
         ? "No completed tasks yet — your wins will gather here."
         : view === "today"
         ? "All clear. Capture something, or enjoy the calm. 🌿"
@@ -163,9 +184,137 @@ function chip(text, cls = "") {
   return s;
 }
 
+/* ============================================================
+   ROUTINES (recurring chores, kept separate from tasks)
+   ============================================================ */
+function renderRoutine(t) {
+  const li = document.createElement("li");
+  const info = routineDueInfo(t);
+  li.className = "task routine " + (info.due ? "is-due" : "upcoming");
+  li.dataset.id = t.id;
+
+  const cb = document.createElement("button");
+  cb.className = "checkbox";
+  cb.setAttribute("aria-label", "Done for now — reschedule to next time");
+  cb.addEventListener("click", (e) => {
+    e.stopPropagation();
+    completeRoutine(t.id, li);
+  });
+
+  const body = document.createElement("div");
+  body.className = "task-body";
+  const title = document.createElement("div");
+  title.className = "task-title";
+  title.textContent = t.title;
+  body.appendChild(title);
+
+  const tags = document.createElement("div");
+  tags.className = "task-tags";
+  tags.appendChild(chip("🔁 " + cadenceLabel(t.recurrence), "cadence"));
+  tags.appendChild(chip(info.label, "due " + info.cls));
+  body.appendChild(tags);
+  body.addEventListener("click", () => openDetail(t.id));
+
+  const more = document.createElement("button");
+  more.className = "task-more";
+  more.innerHTML = "›";
+  more.setAttribute("aria-label", "Open routine");
+  more.addEventListener("click", (e) => {
+    e.stopPropagation();
+    openDetail(t.id);
+  });
+
+  li.appendChild(cb);
+  li.appendChild(body);
+  li.appendChild(more);
+  return li;
+}
+
+function completeRoutine(id, liEl) {
+  const t = store.getTask(id);
+  if (!t || !isRoutine(t)) return;
+  advanceRoutine(t);
+  bumpStreak();
+  celebrate();
+  toast(encouragement());
+  if (liEl) {
+    liEl.classList.add("routine-checked");
+    setTimeout(() => store.upsert(t), 240);
+  } else {
+    store.upsert(t);
+  }
+}
+
+function newRoutine() {
+  const t = store.upsert({
+    title: "New routine",
+    notes: "",
+    status: "todo",
+    recurrence: { interval: 1, unit: "week", resetMode: "schedule" },
+    nextDue: isoDate(todayDate()),
+    estimateMinutes: null,
+    deadline: null,
+    energy: null,
+    subtasks: [],
+    createdAt: Date.now(),
+  });
+  openDetail(t.id);
+}
+
+/* ---------- recurrence helpers ---------- */
+function todayDate() {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+function isoDate(d) {
+  const x = new Date(d);
+  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
+}
+function addPeriod(date, unit, interval) {
+  const d = new Date(date);
+  if (unit === "month") d.setMonth(d.getMonth() + interval);
+  else if (unit === "week") d.setDate(d.getDate() + interval * 7);
+  else d.setDate(d.getDate() + interval);
+  return d;
+}
+function advanceRoutine(t) {
+  const r = t.recurrence;
+  const today = todayDate();
+  if (r.resetMode === "completion") {
+    // Count the next occurrence forward from when it was actually finished.
+    t.nextDue = isoDate(addPeriod(today, r.unit, r.interval));
+  } else {
+    // Keep the fixed cadence: advance from the anchored date to the next slot
+    // that lands strictly in the future.
+    let next = new Date((t.nextDue || isoDate(today)) + "T00:00:00");
+    do {
+      next = addPeriod(next, r.unit, r.interval);
+    } while (next <= today);
+    t.nextDue = isoDate(next);
+  }
+  t.lastDone = Date.now();
+}
+function cadenceLabel(r) {
+  if (!r) return "";
+  if (r.interval === 1) return r.unit === "day" ? "Daily" : r.unit === "week" ? "Weekly" : "Monthly";
+  return `Every ${r.interval} ${r.unit}s`;
+}
+function routineDueInfo(t) {
+  if (!t.nextDue) return { label: "Not scheduled", cls: "", due: false };
+  const today = todayDate();
+  const d = new Date(t.nextDue + "T00:00:00");
+  const days = Math.round((d - today) / 86400000);
+  if (days < 0) return { label: `${Math.abs(days)}d overdue`, cls: "over", due: true };
+  if (days === 0) return { label: "Due today", cls: "soon", due: true };
+  if (days === 1) return { label: "Tomorrow", cls: "", due: false };
+  if (days <= 6) return { label: `In ${days}d`, cls: "", due: false };
+  return { label: "Next " + d.toLocaleDateString(undefined, { month: "short", day: "numeric" }), cls: "", due: false };
+}
+
 function renderFocus(open) {
   const card = el("focus-card");
-  if (view === "done" || open.length === 0) {
+  if (view === "done" || view === "routines" || open.length === 0) {
     card.classList.add("hidden");
     return;
   }
@@ -286,11 +435,42 @@ function openDetail(id) {
   detailId = id;
   el("detail-title").value = t.title;
   el("detail-notes").value = t.notes || "";
-  el("detail-deadline").value = t.deadline || "";
   el("detail-estimate").value = t.estimateMinutes || "";
   el("detail-energy").value = t.energy || "";
+
+  // Repeat / routine fields. For a routine the date field holds its next-due date.
+  const r = t.recurrence;
+  if (r) {
+    const simple = r.interval === 1 && ["day", "week", "month"].includes(r.unit);
+    el("detail-repeat").value = simple ? r.unit : "custom";
+    el("detail-repeat-interval").value = r.interval || 1;
+    el("detail-repeat-unit").value = r.unit || "week";
+    el("detail-reset").value = r.resetMode || "schedule";
+    el("detail-deadline").value = t.nextDue || "";
+  } else {
+    el("detail-repeat").value = "off";
+    el("detail-repeat-interval").value = 1;
+    el("detail-repeat-unit").value = "week";
+    el("detail-reset").value = "schedule";
+    el("detail-deadline").value = t.deadline || "";
+  }
+  syncRepeatUI();
+
   renderSubtasks(t);
   showModal("detail-overlay");
+}
+
+function syncRepeatUI() {
+  const v = el("detail-repeat").value;
+  const on = v !== "off";
+  el("detail-repeat-custom").classList.toggle("hidden", v !== "custom");
+  el("detail-reset-wrap").classList.toggle("hidden", !on);
+  el("detail-deadline-label").textContent = on ? "Next due" : "Deadline";
+  if (on && v !== "custom") {
+    el("detail-repeat-unit").value = v;
+    el("detail-repeat-interval").value = 1;
+  }
+  if (on && !el("detail-deadline").value) el("detail-deadline").value = isoDate(todayDate());
 }
 
 function renderSubtasks(t) {
@@ -331,11 +511,29 @@ function saveDetail() {
   if (!t) return;
   t.title = el("detail-title").value.trim() || t.title;
   t.notes = el("detail-notes").value.trim();
-  t.deadline = el("detail-deadline").value || null;
   t.estimateMinutes = el("detail-estimate").value ? Number(el("detail-estimate").value) : null;
   t.energy = el("detail-energy").value || null;
+
+  const repeat = el("detail-repeat").value;
+  if (repeat === "off") {
+    t.recurrence = null;
+    t.nextDue = null;
+    t.deadline = el("detail-deadline").value || null;
+  } else {
+    const unit = repeat === "custom" ? el("detail-repeat-unit").value : repeat;
+    const interval = repeat === "custom" ? Math.max(1, parseInt(el("detail-repeat-interval").value, 10) || 1) : 1;
+    t.recurrence = { interval, unit, resetMode: el("detail-reset").value || "schedule" };
+    t.nextDue = el("detail-deadline").value || isoDate(todayDate());
+    t.deadline = null;
+  }
+
   store.upsert(t);
   hideModal("detail-overlay");
+  // A task that just became a routine lives on the Routines tab — take the user there.
+  if (isRoutine(t) && view !== "routines") {
+    view = "routines";
+    syncTabs();
+  }
   toast("Saved");
 }
 
@@ -717,6 +915,7 @@ function bindStaticEvents() {
     });
   });
   el("btn-ai-sort").addEventListener("click", runSmartSort);
+  el("btn-new-routine").addEventListener("click", newRoutine);
 
   // top bar
   el("btn-theme").addEventListener("click", toggleTheme);
@@ -747,6 +946,7 @@ function bindStaticEvents() {
     }
   });
   el("btn-breakdown").addEventListener("click", runBreakdown);
+  el("detail-repeat").addEventListener("change", syncRepeatUI);
   el("subtask-form").addEventListener("submit", (e) => {
     e.preventDefault();
     const inp = el("subtask-input");
