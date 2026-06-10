@@ -10,9 +10,11 @@ const $ = (sel) => document.querySelector(sel);
 const el = (id) => document.getElementById(id);
 
 /* ---------- app state ---------- */
-let view = "today"; // today | all | done
+let view = "today"; // today | all | done | routines
 let detailId = null; // task open in detail sheet
 let sortable = null;
+let laterOpen = false; // "Later" section disclosure on Today
+let focusOverrideId = null; // user swapped their "one thing" (session only)
 
 /* ============================================================
    INIT
@@ -83,36 +85,170 @@ function render() {
   // Routines bar shows only on the Routines tab.
   el("routines-bar").classList.toggle("hidden", view !== "routines");
 
+  const focusTask = view === "today" ? pickFocus(open) : null;
+
   let listTasks;
   if (view === "routines") {
     listTasks = routines();
     listTasks.forEach((t) => list.appendChild(renderRoutine(t)));
+  } else if (view === "today") {
+    // Progressive disclosure: the focus card holds "now"; the list shows only
+    // the next two. Everything else parks behind "Later" so the list never
+    // becomes an intimidating wall.
+    const rest = open.filter((t) => !focusTask || t.id !== focusTask.id);
+    const upNext = rest.slice(0, 2);
+    const later = rest.slice(2);
+    upNext.forEach((t) => list.appendChild(renderTask(t)));
+    if (later.length) {
+      list.appendChild(renderLaterToggle(later.length));
+      if (laterOpen) later.forEach((t) => list.appendChild(renderTask(t)));
+    }
+    listTasks = rest;
   } else {
-    if (view === "today") listTasks = open;
-    else if (view === "done") listTasks = done;
+    if (view === "done") listTasks = done;
     else listTasks = [...open, ...done];
     listTasks.forEach((t) => list.appendChild(renderTask(t)));
   }
 
-  // empty state
-  if (listTasks.length === 0) {
-    empty.classList.remove("hidden");
+  // empty state (on Today, the focus card alone still counts as content)
+  const showEmpty = listTasks.length === 0 && !(view === "today" && focusTask);
+  empty.classList.toggle("hidden", !showEmpty);
+  if (showEmpty) {
     el("empty-text").textContent =
       view === "routines"
         ? "No routines yet. Add repeating chores like laundry or vacuuming — they'll surface only when they're due. 🔁"
         : view === "done"
-        ? "No completed tasks yet — your wins will gather here."
+        ? "Your wins will gather here. The first one can be tiny."
         : view === "today"
-        ? "All clear. Capture something, or enjoy the calm. 🌿"
+        ? "All clear. Capture one small thing — or rest. Both count. 🌿"
         : "Nothing here yet.";
-  } else {
-    empty.classList.add("hidden");
   }
 
-  renderFocus(open);
+  renderToolbar(focusTask, open);
+  renderDoneStrip(done);
+  renderFocus(focusTask);
+  renderEnergy(open);
   renderProgress(open, done);
   renderStreak();
   initSortable();
+}
+
+/* ── "Later" disclosure ─────────────────────────────────── */
+function renderLaterToggle(count) {
+  const li = document.createElement("li");
+  li.className = "list-section";
+  const btn = document.createElement("button");
+  btn.className = "later-toggle";
+  btn.setAttribute("aria-expanded", String(laterOpen));
+  btn.innerHTML =
+    `<span class="caret">${laterOpen ? "▾" : "▸"}</span> Later · ${count}` +
+    (laterOpen ? "" : ` <span class="later-hint">parked, not forgotten</span>`);
+  btn.addEventListener("click", () => {
+    laterOpen = !laterOpen;
+    render();
+  });
+  li.appendChild(btn);
+  return li;
+}
+
+/* ── List toolbar (title + time budget + smart sort) ───── */
+function renderToolbar(focusTask, open) {
+  const titles = { today: "Up next", all: "Everything", done: "Your wins", routines: "Routines" };
+  el("list-title").textContent = titles[view] || "";
+
+  // A rough time budget for what's in view fights time-blindness:
+  // the visible plan should feel finite.
+  const budget = el("list-budget");
+  if (view === "today" && focusTask) {
+    const rest = open.filter((t) => t.id !== focusTask.id).slice(0, 2);
+    const mins = [focusTask, ...rest].reduce((a, t) => a + (t.estimateMinutes || 0), 0);
+    budget.textContent = mins ? `≈ ${fmtEstimate(mins)} in view` : "";
+    budget.classList.toggle("hidden", !mins);
+  } else {
+    budget.classList.add("hidden");
+  }
+
+  el("btn-ai-sort").classList.toggle("hidden", view === "done" || view === "routines");
+}
+
+/* ── Done-today strip (visible wins without clutter) ───── */
+function renderDoneStrip(done) {
+  const strip = el("done-strip");
+  if (view !== "today") {
+    strip.classList.add("hidden");
+    return;
+  }
+  const todayWins = done.filter((t) => isToday(t.completedAt));
+  strip.classList.toggle("hidden", todayWins.length === 0);
+  el("done-strip-summary").textContent = `🎉 Done today · ${todayWins.length}`;
+  const ul = el("done-strip-list");
+  ul.innerHTML = "";
+  todayWins.forEach((t) => {
+    const li = document.createElement("li");
+    li.className = "done-item";
+    li.textContent = t.title;
+    ul.appendChild(li);
+  });
+}
+
+/* ── Energy check-in (procrastination is mood management) ─ */
+function energyToday() {
+  const s = store.getSettings();
+  return s.energyDay === dayKey(Date.now()) ? s.energyLevel || null : null;
+}
+
+function setEnergy(level) {
+  const next = energyToday() === level ? null : level; // tap again to clear
+  store.saveSettings({ energyLevel: next, energyDay: dayKey(Date.now()) });
+  focusOverrideId = null; // let the pick adapt to the new energy
+  render();
+  if (next === "low") toast("Low is okay. Let's keep it tiny today. 🌱");
+  else if (next === "high") toast("Let's use it — big thing first. ⚡");
+  else if (next === "ok") toast("Steady does it. One thing at a time.");
+}
+
+function renderEnergy(open) {
+  const row = el("energy-row");
+  row.classList.toggle("hidden", view !== "today" || open.length === 0);
+  const cur = energyToday();
+  document.querySelectorAll(".energy-chip").forEach((b) => {
+    const active = b.dataset.energy === cur;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-pressed", String(active));
+  });
+}
+
+/* ── Picking "your one thing" ───────────────────────────── */
+function pickFocus(open) {
+  if (!open.length) return null;
+  if (focusOverrideId) {
+    const t = open.find((x) => x.id === focusOverrideId);
+    if (t) return t;
+    focusOverrideId = null;
+  }
+  const e = energyToday();
+  if (e === "low") {
+    // Meet the user where they are: a tiny or easy task keeps the chain alive.
+    const easy = open.find((t) => t.energy === "low" || (t.estimateMinutes && t.estimateMinutes <= 10));
+    if (easy) return easy;
+  } else if (e === "high") {
+    const big = open.find((t) => t.energy === "high");
+    if (big) return big;
+  }
+  return open[0];
+}
+
+function swapFocus() {
+  const open = openTasks();
+  if (open.length < 2) {
+    toast("Only one thing on the list — this is it. 🙂");
+    return;
+  }
+  const cur = el("focus-card").dataset.id;
+  const others = open.filter((t) => t.id !== cur);
+  focusOverrideId = others[(Math.random() * others.length) | 0].id;
+  render();
+  toast("Okay — how about this one?");
 }
 
 function renderTask(t) {
@@ -156,7 +292,24 @@ function renderTask(t) {
     if (t.estimateMinutes <= 2) tags.appendChild(chip("⚡ 2-min — just do it", "two-min"));
     else tags.appendChild(chip(fmtEstimate(t.estimateMinutes), "est"));
   }
-  if (due && t.status !== "done") tags.appendChild(chip(due.label, "due " + due.cls));
+  if (due && t.status !== "done") {
+    const c = chip(due.label, "due " + due.cls);
+    if (due.cls === "over") {
+      // Self-compassion shortcut: one tap turns "overdue" into a fresh start
+      // instead of a standing reminder of failure.
+      c.classList.add("tappable");
+      c.title = "Tap to move the deadline to today — fresh start";
+      c.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const task = store.getTask(t.id);
+        if (!task) return;
+        task.deadline = isoDate(todayDate());
+        store.upsert(task);
+        toast("Moved to today. Fresh start — no guilt. 🌅");
+      });
+    }
+    tags.appendChild(c);
+  }
   if (tags.children.length) body.appendChild(tags);
 
   const more = document.createElement("button");
@@ -312,21 +465,21 @@ function routineDueInfo(t) {
   return { label: "Next " + d.toLocaleDateString(undefined, { month: "short", day: "numeric" }), cls: "", due: false };
 }
 
-function renderFocus(open) {
+function renderFocus(t) {
   const card = el("focus-card");
-  if (view === "done" || view === "routines" || open.length === 0) {
+  if (view !== "today" || !t) {
     card.classList.add("hidden");
     return;
   }
-  const t = open[0];
   card.classList.remove("hidden");
   card.dataset.id = t.id;
+  el("focus-label").textContent = energyToday() === "low" ? "A GENTLE FIRST WIN" : "YOUR ONE THING";
   el("focus-title").textContent = t.title;
   const bits = [];
   const due = deadlineInfo(t.deadline);
   if (due) bits.push(due.label);
   if (t.estimateMinutes) bits.push(fmtEstimate(t.estimateMinutes));
-  el("focus-meta").textContent = bits.length ? bits.join(" · ") : "Pick this up first — small start, big momentum.";
+  el("focus-meta").textContent = bits.length ? bits.join(" · ") : "Just five minutes counts. You can stop any time.";
 }
 
 function renderProgress(open, done) {
@@ -368,13 +521,30 @@ function initSortable() {
 }
 
 function persistOrder() {
-  const ids = [...el("task-list").children].map((li) => li.dataset.id);
+  const ids = [...el("task-list").children].map((li) => li.dataset.id).filter(Boolean);
   const updates = [];
-  ids.forEach((id, i) => {
+  let i = 0;
+  // On Today the focus task isn't in the list — pin it to the top of the
+  // order so dragging the visible tasks stays consistent with the card.
+  if (view === "today") {
+    const focusId = el("focus-card").dataset.id;
+    const f = focusId ? store.getTask(focusId) : null;
+    if (f && f.status !== "done") {
+      if (f.order !== 0) {
+        f.order = 0;
+        updates.push(f);
+      }
+      i = 1;
+    }
+  }
+  ids.forEach((id) => {
     const t = store.getTask(id);
-    if (t && t.status !== "done" && t.order !== i) {
-      t.order = i;
-      updates.push(t);
+    if (t && t.status !== "done" && !isRoutine(t)) {
+      if (t.order !== i) {
+        t.order = i;
+        updates.push(t);
+      }
+      i++;
     }
   });
   if (updates.length) store.bulkUpsert(updates);
@@ -413,6 +583,7 @@ function toggleDone(id, liEl) {
   // completing — animate then commit
   t.status = "done";
   t.completedAt = Date.now();
+  if (focusOverrideId === id) focusOverrideId = null;
   bumpStreak();
   if (liEl) {
     liEl.classList.add("completing");
@@ -630,11 +801,14 @@ function requireAI() {
    ============================================================ */
 const timer = { total: 25 * 60, left: 25 * 60, running: false, intId: null, taskId: null };
 
-function openTimer(taskId) {
+function openTimer(taskId, mins = 25) {
   timer.taskId = taskId || (openTasks()[0] && openTasks()[0].id) || null;
   const t = timer.taskId ? store.getTask(timer.taskId) : null;
   el("timer-task").textContent = t ? t.title : "Focus session";
-  setTimer(timer.total);
+  document.querySelectorAll(".timer-presets button").forEach((b) => {
+    b.classList.toggle("active", Number(b.dataset.min) === mins);
+  });
+  setTimer(mins * 60);
   startTimer();
   showModal("timer-overlay");
 }
@@ -862,7 +1036,7 @@ function setGreeting() {
 }
 
 function syncTabs() {
-  document.querySelectorAll(".tab[data-view]").forEach((b) => {
+  document.querySelectorAll(".nav-item[data-view]").forEach((b) => {
     b.classList.toggle("active", b.dataset.view === view);
   });
   render();
@@ -882,7 +1056,7 @@ function deadlineInfo(iso) {
   today.setHours(0, 0, 0, 0);
   const d = new Date(iso + "T00:00:00");
   const days = Math.round((d - today) / 86400000);
-  if (days < 0) return { label: `${Math.abs(days)}d overdue · reschedule?`, cls: "over" };
+  if (days < 0) return { label: `${Math.abs(days)}d overdue · tap for a fresh start`, cls: "over" };
   if (days === 0) return { label: "Due today", cls: "soon" };
   if (days === 1) return { label: "Due tomorrow", cls: "soon" };
   if (days <= 3) return { label: `Due in ${days}d`, cls: "soon" };
@@ -907,8 +1081,8 @@ function bindStaticEvents() {
     input.focus();
   });
 
-  // tabs
-  document.querySelectorAll(".tab[data-view]").forEach((b) => {
+  // bottom navigation
+  document.querySelectorAll(".nav-item[data-view]").forEach((b) => {
     b.addEventListener("click", () => {
       view = b.dataset.view;
       syncTabs();
@@ -917,6 +1091,11 @@ function bindStaticEvents() {
   el("btn-ai-sort").addEventListener("click", runSmartSort);
   el("btn-new-routine").addEventListener("click", newRoutine);
 
+  // energy check-in
+  document.querySelectorAll(".energy-chip").forEach((b) => {
+    b.addEventListener("click", () => setEnergy(b.dataset.energy));
+  });
+
   // top bar
   el("btn-theme").addEventListener("click", toggleTheme);
   el("btn-settings").addEventListener("click", openSettings);
@@ -924,8 +1103,10 @@ function bindStaticEvents() {
   // focus card
   el("btn-focus-start").addEventListener("click", () => {
     const id = el("focus-card").dataset.id;
-    openTimer(id);
+    openTimer(id, 5); // tiny default: starting matters more than finishing
+    toast("You started. That was the hardest part. ✨");
   });
+  el("btn-focus-swap").addEventListener("click", swapFocus);
   el("btn-focus-done").addEventListener("click", () => {
     const id = el("focus-card").dataset.id;
     if (id) toggleDone(id, null);

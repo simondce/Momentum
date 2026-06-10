@@ -36,8 +36,19 @@ A single brain-dump box at the top. Type a task, hit enter, keep going. *Capture
 organise later* — the list does the remembering so you don't have to.
 
 ### 🎯 "Your one thing" focus card
-The top task is promoted into a prominent focus card with its deadline and estimate, plus
-three actions: **Start focus** (timer), **Done**, and **Smallest step** (AI).
+One task is promoted into a prominent focus card with its deadline and estimate, plus four
+actions: **Just start · 5 min** (a tiny timer block — starting matters more than finishing),
+**Done**, **Smallest step** (AI), and **Swap** (not feeling this one? trade it for another
+open task, no judgement). Which task the card suggests adapts to your daily energy check-in.
+
+### 🔋 Daily energy check-in
+A one-tap check-in at the top of the Today view — **🪫 Low / 🙂 Okay / ⚡ High** — once per
+day (tap again to clear). Momentum meets you where you are:
+
+- **Low** — the focus card suggests a tiny or easy task and relabels itself
+  **"A gentle first win"**, so you keep the chain alive without forcing it.
+- **High** — it surfaces a demanding, high-energy task while you have the fuel for it.
+- **Okay** — your own priority order stands.
 
 ### 📊 Progress ring & encouraging copy
 A live ring shows how many tasks you've completed today vs. what's left, paired with a
@@ -47,13 +58,24 @@ rotating, supportive message ("Just finishing one thing changes the whole day").
 A flame counter tracks consecutive days you completed *something*. It grows when you keep
 showing up and quietly resets if a day lapses — momentum you can see.
 
-### 🗂️ Today / All / Done / Routines views
-Simple tabs to switch context:
+### 🧭 Floating bottom navigation
+A thumb-friendly floating bar at the bottom of the screen — right where your thumb already
+is on a phone — switches views:
 
-- **Today** — your open tasks in priority order.
-- **All** — open tasks followed by completed ones.
-- **Done** — your wins, newest first.
-- **Routines** — your recurring chores, kept separate (see below).
+- **🎯 Today** — your day, progressively disclosed (see below).
+- **🗂️ All** — open tasks followed by completed ones.
+- **🏆 Wins** — everything you've finished, newest first.
+- **🔁 Routines** — your recurring chores, kept separate (see below).
+
+### 🪜 Progressive disclosure on Today
+The Today view never shows a wall of tasks. At most you see:
+
+- the **focus card** — your one thing;
+- two **"Up next"** tasks, with a rough time budget for what's in view (*≈ 35 min in view*)
+  so the visible plan always feels finite;
+- a collapsed **"Later · N"** row holding everything else — parked, not forgotten;
+- a collapsible **"🎉 Done today"** strip that keeps today's wins visible without
+  cluttering the list.
 
 ### ✋ Drag-and-drop reordering
 Reorder open tasks by dragging the handle. Built on SortableJS with smooth, touch-friendly
@@ -75,7 +97,8 @@ Tap any task to open a sheet where you can set:
 ### 🏷️ At-a-glance chips
 Tasks show contextual chips: subtask progress (`✓ 1/3`), time estimate, deadline status, and
 a special **"⚡ 2-min — just do it"** chip for tiny tasks to nudge you into action. Overdue
-tasks are gently highlighted.
+tasks are gently highlighted, and the overdue chip is **tappable** — one tap moves the
+deadline to today for a fresh start, instead of leaving a standing reminder of failure.
 
 ### 🎉 Delightful completion
 Checking a task off triggers a confetti burst, a rotating word of encouragement, and a soft
@@ -83,8 +106,8 @@ haptic buzz on supported devices. (Confetti respects *prefers-reduced-motion*.)
 
 ### ⏱️ Built-in focus timer (Pomodoro)
 Start a focus block on any task. Presets of **5 / 15 / 25 / 50 minutes**, with pause/resume,
-mark-done, and a celebration when the block completes. "One small block. Just begin — you can
-stop any time."
+mark-done, and a celebration when the block completes. **Just start** on the focus card opens
+a deliberately tiny 5-minute block — "One small block. Just begin — you can stop any time."
 
 <p align="center">
   <img src="assets/screenshots/focus-timer.png" alt="Focus timer" width="300" />
@@ -153,7 +176,7 @@ theme-colour kept in sync.
 
 <p align="center">
   <img src="assets/screenshots/settings.png" alt="Settings" width="300" />
-  <img src="assets/screenshots/done-view.png" alt="Done view" width="300" />
+  <img src="assets/screenshots/done-view.png" alt="Wins view" width="300" />
 </p>
 
 ---
@@ -179,6 +202,7 @@ manifest.json         PWA manifest
 service-worker.js     Offline app-shell caching
 firestore.rules       Security rules for the space-key sync model
 .claude/serve.py      Local dev server with correct ES-module MIME types
+.claude/shots/        Playwright script that regenerates the README screenshots
 ```
 
 ---

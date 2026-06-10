@@ -1,6 +1,6 @@
 // Momentum service worker — offline shell caching.
 // Bump CACHE_VERSION whenever you change cached files to force an update.
-const CACHE_VERSION = "momentum-v1";
+const CACHE_VERSION = "momentum-v2";
 const SHELL = [
   "./",
   "./index.html",

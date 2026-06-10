@@ -56,6 +56,16 @@
       </div>
     </section>
 
+    <!-- ───────────── Energy check-in ───────────── -->
+    <section class="energy-row hidden" id="energy-row" aria-label="How is your energy right now?">
+      <span class="energy-label">Energy right now</span>
+      <div class="energy-chips">
+        <button class="energy-chip" data-energy="low" aria-pressed="false">🪫 Low</button>
+        <button class="energy-chip" data-energy="ok" aria-pressed="false">🙂 Okay</button>
+        <button class="energy-chip" data-energy="high" aria-pressed="false">⚡ High</button>
+      </div>
+    </section>
+
     <!-- ───────────── Quick capture ───────────── -->
     <section class="capture">
       <form id="capture-form" autocomplete="off">
@@ -74,24 +84,23 @@
 
     <!-- ───────────── Focus card: "Your one thing" ───────────── -->
     <section class="focus-card hidden" id="focus-card">
-      <div class="focus-label">YOUR ONE THING</div>
+      <div class="focus-label" id="focus-label">YOUR ONE THING</div>
       <div class="focus-title" id="focus-title"></div>
       <div class="focus-meta" id="focus-meta"></div>
       <div class="focus-actions">
-        <button class="btn primary" id="btn-focus-start">▶ Start focus</button>
+        <button class="btn primary" id="btn-focus-start" title="A tiny block — you can stop any time">▶ Just start · 5 min</button>
         <button class="btn ghost" id="btn-focus-done">✓ Done</button>
         <button class="btn ghost" id="btn-focus-step" title="Ask AI for the tiniest first step">✦ Smallest step</button>
+        <button class="btn ghost" id="btn-focus-swap" title="Not feeling this one? Swap it — no judgement">⇄ Swap</button>
       </div>
     </section>
 
-    <!-- ───────────── View tabs + AI sort ───────────── -->
-    <nav class="tabs">
-      <button class="tab active" data-view="today">Today</button>
-      <button class="tab" data-view="all">All</button>
-      <button class="tab" data-view="done">Done</button>
-      <button class="tab" data-view="routines">Routines</button>
-      <button class="tab ai-sort" id="btn-ai-sort" title="Let AI order your tasks intelligently">✦ Smart sort</button>
-    </nav>
+    <!-- ───────────── List toolbar + AI sort ───────────── -->
+    <div class="list-toolbar">
+      <h2 class="list-title" id="list-title">Up next</h2>
+      <span class="list-budget hidden" id="list-budget" title="Rough time for what's in view"></span>
+      <button class="toolbar-ai" id="btn-ai-sort" title="Let AI order your tasks intelligently">✦ Smart sort</button>
+    </div>
 
     <!-- ───────────── Routines bar (only on Routines tab) ───────────── -->
     <div class="routines-bar hidden" id="routines-bar">
@@ -106,6 +115,10 @@
         <div class="empty-emoji">🌱</div>
         <p id="empty-text">Nothing here yet.</p>
       </div>
+      <details id="done-strip" class="done-strip hidden">
+        <summary id="done-strip-summary">🎉 Done today</summary>
+        <ul id="done-strip-list" class="done-strip-list"></ul>
+      </details>
     </main>
 
     <footer class="footnote">
@@ -113,6 +126,14 @@
       <span class="dot">·</span>
       <span id="ai-status">AI off</span>
     </footer>
+
+    <!-- ───────────── Bottom navigation (thumb-friendly) ───────────── -->
+    <nav class="bottomnav" aria-label="Views">
+      <button class="nav-item active" data-view="today"><span class="nav-ico">🎯</span><span class="nav-text">Today</span></button>
+      <button class="nav-item" data-view="all"><span class="nav-ico">🗂️</span><span class="nav-text">All</span></button>
+      <button class="nav-item" data-view="done"><span class="nav-ico">🏆</span><span class="nav-text">Wins</span></button>
+      <button class="nav-item" data-view="routines"><span class="nav-ico">🔁</span><span class="nav-text">Routines</span></button>
+    </nav>
   </div>
 
   <!-- ───────────── Focus timer modal ───────────── -->
