@@ -28,6 +28,14 @@ async function start() {
   const status = await store.init();
   reflectStatus(status);
   registerServiceWorker();
+
+  // Routine reminders: check now, periodically, and whenever the app
+  // returns to the foreground (a routine may have come due meanwhile).
+  maybeNotifyRoutines();
+  setInterval(maybeNotifyRoutines, NOTIFY_CHECK_MS);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) maybeNotifyRoutines();
+  });
 }
 
 function reflectStatus(status) {
@@ -293,8 +301,9 @@ function renderTask(t) {
     else tags.appendChild(chip(fmtEstimate(t.estimateMinutes), "est"));
   }
   if (due && t.status !== "done") {
-    const c = chip(due.label, "due " + due.cls);
-    if (due.cls === "over") {
+    const overdue = due.cls === "over";
+    const c = chip(due.label + (overdue ? " · tap for a fresh start" : ""), "due " + due.cls);
+    if (overdue) {
       // Self-compassion shortcut: one tap turns "overdue" into a fresh start
       // instead of a standing reminder of failure.
       c.classList.add("tappable");
@@ -473,13 +482,58 @@ function renderFocus(t) {
   }
   card.classList.remove("hidden");
   card.dataset.id = t.id;
-  el("focus-label").textContent = energyToday() === "low" ? "A GENTLE FIRST WIN" : "YOUR ONE THING";
+  const gentle =
+    energyToday() === "low" && (t.energy === "low" || (t.estimateMinutes && t.estimateMinutes <= 10));
+  el("focus-label").textContent = gentle ? "A GENTLE FIRST WIN" : "YOUR ONE THING";
   el("focus-title").textContent = t.title;
   const bits = [];
   const due = deadlineInfo(t.deadline);
   if (due) bits.push(due.label);
   if (t.estimateMinutes) bits.push(fmtEstimate(t.estimateMinutes));
+  const subs = t.subtasks || [];
+  if (subs.length) bits.push(`✓ ${subs.filter((s) => s.done).length}/${subs.length} steps`);
   el("focus-meta").textContent = bits.length ? bits.join(" · ") : "Just five minutes counts. You can stop any time.";
+  renderFocusSubtasks(t);
+}
+
+/* The focus task lives only on the card, so its small steps must be
+   workable right here — visible, checkable, removable, addable. */
+function renderFocusSubtasks(t) {
+  const ul = el("focus-subtasks");
+  ul.innerHTML = "";
+  const subs = t.subtasks || [];
+  ul.classList.toggle("hidden", subs.length === 0);
+  subs.forEach((s, idx) => {
+    const li = document.createElement("li");
+    li.className = "subtask" + (s.done ? " done" : "");
+    const cb = document.createElement("button");
+    cb.className = "checkbox" + (s.done ? " checked" : "");
+    cb.innerHTML = s.done ? "✓" : "";
+    cb.setAttribute("aria-label", s.done ? "Mark step not done" : "Mark step done");
+    cb.addEventListener("click", () => {
+      const task = store.getTask(t.id);
+      if (!task || !task.subtasks || !task.subtasks[idx]) return;
+      task.subtasks[idx].done = !task.subtasks[idx].done;
+      store.upsert(task); // subscriber re-renders the card
+      if (task.subtasks[idx].done) toast("Step done — that's momentum. ✨");
+    });
+    const span = document.createElement("span");
+    span.textContent = s.title;
+    const rm = document.createElement("button");
+    rm.className = "rm";
+    rm.textContent = "✕";
+    rm.setAttribute("aria-label", "Remove step");
+    rm.addEventListener("click", () => {
+      const task = store.getTask(t.id);
+      if (!task || !task.subtasks) return;
+      task.subtasks.splice(idx, 1);
+      store.upsert(task);
+    });
+    li.appendChild(cb);
+    li.appendChild(span);
+    li.appendChild(rm);
+    ul.appendChild(li);
+  });
 }
 
 function renderProgress(open, done) {
@@ -853,6 +907,69 @@ function closeTimer() {
 }
 
 /* ============================================================
+   ROUTINE NOTIFICATIONS
+   Local notifications fired while the app is open or in the
+   background. (True push with the app fully closed would need a
+   push server — out of scope for a no-account, local-first app.)
+   ============================================================ */
+const NOTIFY_CHECK_MS = 30 * 60 * 1000; // re-check every 30 min while running
+
+function notificationsSupported() {
+  return "Notification" in window;
+}
+
+async function ensureNotifyPermission() {
+  if (!notificationsSupported()) return false;
+  if (Notification.permission === "granted") return true;
+  if (Notification.permission === "denied") return false;
+  try {
+    return (await Notification.requestPermission()) === "granted";
+  } catch {
+    return false;
+  }
+}
+
+function maybeNotifyRoutines() {
+  const s = store.getSettings();
+  if (!s.notifyRoutines || !notificationsSupported() || Notification.permission !== "granted") return;
+  const today = dayKey(Date.now());
+  const notified = { ...(s.notifiedRoutines || {}) };
+  let changed = false;
+  // Drop stale entries so overdue routines nudge again each new day.
+  Object.keys(notified).forEach((k) => {
+    if (notified[k] !== today) {
+      delete notified[k];
+      changed = true;
+    }
+  });
+  routines()
+    .filter((t) => routineDueInfo(t).due && notified[t.id] !== today)
+    .forEach((t) => {
+      const info = routineDueInfo(t);
+      showNotification(
+        "🔁 " + t.title,
+        info.cls === "over" ? "Slipped past its day — a quick tick resets it. No guilt." : "Due today — a quick tick keeps it off your mind."
+      );
+      notified[t.id] = today;
+      changed = true;
+    });
+  if (changed) store.saveSettings({ notifiedRoutines: notified });
+}
+
+async function showNotification(title, body) {
+  try {
+    const reg = "serviceWorker" in navigator ? await navigator.serviceWorker.getRegistration() : null;
+    if (reg && reg.showNotification) {
+      await reg.showNotification(title, { body, icon: "assets/icon.svg", badge: "assets/icon.svg" });
+      return;
+    }
+    new Notification(title, { body, icon: "assets/icon.svg" });
+  } catch {
+    /* notifications are best-effort */
+  }
+}
+
+/* ============================================================
    SETTINGS
    ============================================================ */
 function openSettings() {
@@ -861,6 +978,7 @@ function openSettings() {
   el("set-model").value = s.model || "claude-opus-4-8";
   el("set-firebase").value = s.firebaseConfig || "";
   el("set-spacekey").value = s.spaceKey || "";
+  el("set-notify").checked = Boolean(s.notifyRoutines) && notificationsSupported() && Notification.permission === "granted";
   el("settings-msg").textContent = "";
   showModal("settings-overlay");
 }
@@ -879,12 +997,31 @@ async function saveSettingsForm() {
     }
   }
 
+  // Routine notifications: enabling needs browser permission first.
+  let notify = el("set-notify").checked;
+  let notifyBlocked = false;
+  if (notify && !(await ensureNotifyPermission())) {
+    notify = false;
+    notifyBlocked = true;
+    el("set-notify").checked = false;
+  }
+
   store.saveSettings({
     apiKey: el("set-apikey").value.trim(),
     model: el("set-model").value,
     firebaseConfig: fb,
     spaceKey: space,
+    notifyRoutines: notify,
   });
+  if (notify) maybeNotifyRoutines(); // instant feedback if something is already due
+  if (notifyBlocked) {
+    // everything else saved — keep the sheet open so the message is seen
+    el("settings-msg").textContent = notificationsSupported()
+      ? "Saved, but notifications are blocked for this site — allow them in your browser settings, then try again."
+      : "Saved, but notifications aren't supported here. On iPhone, add Momentum to your Home Screen first.";
+    reflectStatus({ mode: store.getMode() });
+    return;
+  }
 
   // If sync settings changed, re-init the store.
   const syncChanged = fb !== (prev.firebaseConfig || "") || space !== (prev.spaceKey || "");
@@ -1056,7 +1193,7 @@ function deadlineInfo(iso) {
   today.setHours(0, 0, 0, 0);
   const d = new Date(iso + "T00:00:00");
   const days = Math.round((d - today) / 86400000);
-  if (days < 0) return { label: `${Math.abs(days)}d overdue · tap for a fresh start`, cls: "over" };
+  if (days < 0) return { label: `${Math.abs(days)}d overdue`, cls: "over" };
   if (days === 0) return { label: "Due today", cls: "soon" };
   if (days === 1) return { label: "Due tomorrow", cls: "soon" };
   if (days <= 3) return { label: `Due in ${days}d`, cls: "soon" };
@@ -1107,6 +1244,27 @@ function bindStaticEvents() {
     toast("You started. That was the hardest part. ✨");
   });
   el("btn-focus-swap").addEventListener("click", swapFocus);
+  // the focus task isn't in the list, so the card itself opens the detail sheet
+  const openFocusDetail = () => {
+    const id = el("focus-card").dataset.id;
+    if (id) openDetail(id);
+  };
+  el("btn-focus-open").addEventListener("click", openFocusDetail);
+  el("focus-title").addEventListener("click", openFocusDetail);
+  el("focus-subtask-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const inp = el("focus-subtask-input");
+    const v = inp.value.trim();
+    if (!v) return;
+    const id = el("focus-card").dataset.id;
+    const t = store.getTask(id);
+    if (!t) return;
+    t.subtasks = t.subtasks || [];
+    t.subtasks.push({ id: store.makeId(), title: v, done: false });
+    inp.value = "";
+    store.upsert(t);
+    inp.focus(); // keep the entry flow going
+  });
   el("btn-focus-done").addEventListener("click", () => {
     const id = el("focus-card").dataset.id;
     if (id) toggleDone(id, null);

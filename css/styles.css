@@ -198,9 +198,21 @@ button { font-family: inherit; cursor: pointer; }
   -webkit-mask-composite: xor; mask-composite: exclude;
   opacity: 0.5; pointer-events: none;
 }
+.focus-head { display: flex; align-items: center; justify-content: space-between; }
 .focus-label { font-size: 11px; font-weight: 800; letter-spacing: 0.14em; color: var(--accent); }
-.focus-title { font-size: 19px; font-weight: 700; line-height: 1.25; letter-spacing: -0.02em; }
+.focus-open {
+  background: transparent; border: none;
+  color: var(--text-faint); font-size: 19px; line-height: 1;
+  padding: 2px 8px; margin: -2px -8px -2px 0; border-radius: 8px;
+  transition: color 0.18s, background 0.18s;
+}
+.focus-open:hover { color: var(--text); background: var(--bg-elev-2); }
+.focus-title { font-size: 19px; font-weight: 700; line-height: 1.25; letter-spacing: -0.02em; cursor: pointer; }
+.focus-title:hover { text-decoration: underline; text-decoration-color: var(--text-faint); text-underline-offset: 3px; }
 .focus-meta { color: var(--text-dim); font-size: 13px; min-height: 0; }
+.focus-subtasks { margin-top: 2px; }
+.focus-subtask-add input { font-size: 13.5px; }
+.focus-subtask-add input::placeholder { color: var(--text-faint); }
 .focus-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
 
 /* ── Energy check-in ────────────────────────────────────── */
@@ -434,7 +446,7 @@ button { font-family: inherit; cursor: pointer; }
 .btn.danger.ghost:hover { background: rgba(255,107,107,0.1); }
 .btn.small { font-size: 12.5px; padding: 6px 11px; border-radius: 9px; }
 .btn.loading { pointer-events: none; opacity: 0.7; }
-.btn.loading::after {
+.btn.loading::after, .toolbar-ai.loading::after {
   content: ""; display: inline-block; width: 12px; height: 12px;
   margin-left: 8px; vertical-align: -1px;
   border: 2px solid currentColor; border-right-color: transparent;
@@ -527,6 +539,8 @@ button { font-family: inherit; cursor: pointer; }
 .muted.small, .small { font-size: 12px; }
 .spacekey-row { display: flex; gap: 8px; }
 .spacekey-row input { flex: 1; }
+.field.check-row { flex-direction: row; align-items: center; gap: 10px; font-size: 14px; color: var(--text); }
+.field.check-row input[type="checkbox"] { width: 19px; height: 19px; flex: none; accent-color: var(--accent); margin: 0; }
 
 /* ── Focus timer ────────────────────────────────────────── */
 #timer-overlay { align-items: center; }

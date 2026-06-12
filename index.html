@@ -84,9 +84,17 @@
 
     <!-- ───────────── Focus card: "Your one thing" ───────────── -->
     <section class="focus-card hidden" id="focus-card">
-      <div class="focus-label" id="focus-label">YOUR ONE THING</div>
-      <div class="focus-title" id="focus-title"></div>
+      <div class="focus-head">
+        <div class="focus-label" id="focus-label">YOUR ONE THING</div>
+        <button class="focus-open" id="btn-focus-open" aria-label="Open details" title="Notes, deadline, steps">›</button>
+      </div>
+      <div class="focus-title" id="focus-title" title="Tap for notes, deadline and steps"></div>
       <div class="focus-meta" id="focus-meta"></div>
+      <ul class="subtask-list focus-subtasks hidden" id="focus-subtasks"></ul>
+      <form class="subtask-add focus-subtask-add" id="focus-subtask-form">
+        <input id="focus-subtask-input" type="text" placeholder="Add a tiny first step…" aria-label="Add a step" enterkeyhint="done" />
+        <button type="submit" aria-label="Add step">＋</button>
+      </form>
       <div class="focus-actions">
         <button class="btn primary" id="btn-focus-start" title="A tiny block — you can stop any time">▶ Just start · 5 min</button>
         <button class="btn ghost" id="btn-focus-done">✓ Done</button>
@@ -269,6 +277,19 @@
             <option value="claude-haiku-4-5">Claude Haiku 4.5 — cheapest &amp; fastest</option>
             <option value="claude-sonnet-4-6">Claude Sonnet 4.6 — balanced</option>
           </select>
+        </label>
+      </div>
+
+      <div class="settings-section">
+        <h3>🔔 Routine reminders</h3>
+        <p class="muted">
+          Get a device notification when a routine comes due. Works while Momentum is open or in the
+          background. <strong>iPhone:</strong> install Momentum to your Home Screen first (Share → Add to
+          Home Screen) — Safari tabs can't show notifications.
+        </p>
+        <label class="field wide check-row">
+          <input id="set-notify" type="checkbox" />
+          <span>Notify me when routines are due</span>
         </label>
       </div>
 

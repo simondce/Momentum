@@ -1,6 +1,6 @@
 // Momentum service worker — offline shell caching.
 // Bump CACHE_VERSION whenever you change cached files to force an update.
-const CACHE_VERSION = "momentum-v2";
+const CACHE_VERSION = "momentum-v3";
 const SHELL = [
   "./",
   "./index.html",
@@ -26,6 +26,17 @@ self.addEventListener("activate", (event) => {
     )
   );
   self.clients.claim();
+});
+
+// Tapping a routine reminder focuses the app (or opens it).
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((wins) => {
+      const win = wins.find((w) => "focus" in w);
+      return win ? win.focus() : self.clients.openWindow("./");
+    })
+  );
 });
 
 self.addEventListener("fetch", (event) => {
